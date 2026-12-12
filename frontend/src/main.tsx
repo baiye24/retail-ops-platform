@@ -6,6 +6,9 @@ import { createRoot } from 'react-dom/client';
 import { api, ApiError, message, money, statusText, time } from './api';
 import type { User, Session, Store, Product, Bundle, Coupon, Order, OrderSummary, Page, CreateOrder } from './api';
 import './style.css';
+import BundleArtwork from './BundleArtwork';
+import type {BundleArtPart} from './BundleArtwork';
+import {AccountControls,Avatar,EditProfileButton} from './AccountProfile';
 
 const roleLabels: Record<string, string> = {
     CONSUMER: '普通用户',
@@ -46,6 +49,7 @@ type Offer = {
     description: string;
     available: boolean;
     image: string;
+    components?: BundleArtPart[];
 };
 type CartLine = Offer & {quantity: number};
 const offerKey = (o: Offer)=>`${o.kind}-${o.id}`;
@@ -81,7 +85,8 @@ async function getOffers(id: number) {
                 c => `${c.name} ×${c.quantity}`
             ).join(' + '),
             available: b.available,
-            image: `/products/BUNDLE-${b.bundle_id}.jpg`
+            image: '',
+            components: b.components.map(c=>({...c,sku:c.sku??products.find(p=>p.product_id===c.product_id)?.sku}))
         }))
     ];
 }
@@ -132,14 +137,14 @@ function Shop({token,user,stores,onOrder,activeView}: {token:string;user:User;st
     <small>
         {o.kind==='BUNDLE'?'BUNDLE':'DRINK MENU'}
     </small>
-    <img
+    {o.kind==='BUNDLE'?<BundleArtwork parts={o.components??[]}/>:<img
         src={o.image}
         alt={o.name}
         className="product-image"
         onError={e => {
             e.currentTarget.style.display = 'none';
         }}
-    />
+    />}
 </div>
 <div className="product-body"><div className="product-title"><h3>{o.name}</h3><span className="fine">{o.available?`可售 ${o.stock}`:'售罄'}</span></div><p className="muted product-desc">{o.description}</p><div className="product-bottom"><strong>{money(o.price)}</strong><button className="add" aria-label={`添加${o.name}`} disabled={locked||!o.available||count>=Math.min(o.stock,100)||(cart.length>=30&&count===0)} onClick={()=>add(o,1)}>＋</button></div></div></article>;})}</div></div>
     <aside className="cart panel"><div className="section-head"><h2>购物车</h2><span className="fine">{cart.reduce((s,c)=>s+c.quantity,0)} 件</span></div>{!cart.length?<div className="empty compact">购物车暂无商品</div>:cart.map(c=><div className="cart-line" key={offerKey(c)}><div><strong>{c.name}</strong><small>{money(c.price)} / 件</small></div><div className="qty"><button disabled={locked} onClick={()=>add(c,-1)}>−</button><span>{c.quantity}</span><button disabled={locked||c.quantity>=Math.min(c.stock,100)} onClick={()=>add(c,1)}>＋</button></div></div>)}
@@ -159,10 +164,10 @@ function Orders({token,stores,onOrder}: {token:string;stores:Store[];onOrder:(o:
   async function open(id:number){setOpening(true);setError('');try{onOrder(await api<Order>(`/orders/${id}`,token));}catch(e){setError(message(e));}finally{setOpening(false);}}
   return <><div className="page-head"><div><span className="eyebrow">MY ORDERS</span><h1>我的订单</h1><p className="muted">查看订单状态、历史成交金额与支付结果。</p></div><button className="secondary" disabled={loading||opening} onClick={()=>setRefresh(x=>x+1)}>刷新订单</button></div><Notice>{error}</Notice><section className="panel"><div className="section-head"><h2>订单记录</h2><span className="fine">{data?`共 ${data.total} 笔`:'—'}</span></div>{loading?<div className="empty">正在读取订单…</div>:data?.items.length?<div className="order-list">{data.items.map(o=><button className="order-row" key={o.id} disabled={opening} onClick={()=>open(o.id)}><div><strong>订单 #{o.id}</strong><small>{stores.find(s=>s.id===o.store_id)?.name??`门店 #${o.store_id}`} · {time(o.created_at)} · {o.order_source==='COUNTER'?'柜台':'线上'}</small></div><Status value={o.status}/><b>{money(o.payable_cents)}</b><span>›</span></button>)}</div>:!error&&<div className="empty">暂无订单记录，欢迎前往门店点单。</div>}<div className="pagination"><button className="secondary" disabled={loading||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>第 {page} 页</span><button className="secondary" disabled={loading||!data||page*data.page_size>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div></section></>;
 }
-function Member({token,user}: {token:string;user:User}){
+function Member({token,user,onSaved}: {token:string;user:User;onSaved:(u:User)=>void}){
   const [points,setPoints]=useState<number|null>(null),[coupons,setCoupons]=useState<Coupon[]|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(false);
   useEffect(()=>{let active=true;setLoading(true);setError('');Promise.all([api<{points_balance:number}>('/me/points',token),api<Coupon[]>('/me/coupons',token)]).then(([p,c])=>{if(active){setPoints(p.points_balance);setCoupons(c);}}).catch(e=>{if(active)setError(message(e));}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[token,refresh]);
-  return <><div className="page-head"><div><span className="eyebrow">MEMBERSHIP</span><h1>会员中心</h1><p className="muted">我的账户、积分与优惠券。</p></div><button className="secondary" disabled={loading} onClick={()=>setRefresh(x=>x+1)}>刷新权益</button></div><Notice>{error}</Notice><div className="member-grid"><section className="panel profile"><div className="avatar">{user.display_name.slice(0,1)}</div><h2>{user.display_name}</h2><p>{user.email}</p><span className="status available">消费者会员 · #{user.id}</span></section><section className="points-card"><span className="eyebrow light">POINTS BALANCE</span><div className="points-value">{points??'—'} <small>积分</small></div><p>实付每满 1 元获得 1 积分<br/>100 积分可抵 1 元</p></section></div><section className="panel"><div className="section-head"><h2>我的优惠券</h2><span className="fine">{coupons?`${coupons.length} 张`:'—'}</span></div>{loading?<div className="empty">正在读取权益…</div>:coupons?.length?<div className="coupon-grid">{coupons.map(c=>{const s=c.status==='AVAILABLE'&&Date.parse(c.ends_at)<=Date.now()?'EXPIRED':c.status;return <article className="coupon" key={c.user_coupon_id}><div className="coupon-value"><strong>{money(c.discount_cents)}</strong><small>满 {money(c.min_spend_cents)} 可用</small></div><div><h3>{c.name}</h3><Status value={s}/><p className="fine">{c.scope==='GLOBAL'?'全门店':`门店 #${c.store_id}`} · #{c.user_coupon_id}</p><p className="fine">{time(c.starts_at)} 至 {time(c.ends_at)}</p></div></article>;})}</div>:!error&&<div className="empty">暂无优惠券。</div>}<p className="fine">券状态和使用条件以结算时服务端校验为准。</p></section></>;
+  return <><div className="page-head"><div><span className="eyebrow">MEMBERSHIP</span><h1>会员中心</h1><p className="muted">我的账户、积分与优惠券。</p></div><button className="secondary" disabled={loading} onClick={()=>setRefresh(x=>x+1)}>刷新权益</button></div><Notice>{error}</Notice><div className="member-grid"><section className="panel profile"><Avatar user={user}/><h2>{user.display_name}</h2><p>{user.email}</p><span className="status available">消费者会员 · #{user.id}</span><div><EditProfileButton token={token} user={user} onSaved={onSaved} kind="secondary"/></div></section><section className="points-card"><span className="eyebrow light">POINTS BALANCE</span><div className="points-value">{points??'—'} <small>积分</small></div><p>实付每满 1 元获得 1 积分<br/>100 积分可抵 1 元</p></section></div><section className="panel"><div className="section-head"><h2>我的优惠券</h2><span className="fine">{coupons?`${coupons.length} 张`:'—'}</span></div>{loading?<div className="empty">正在读取权益…</div>:coupons?.length?<div className="coupon-grid">{coupons.map(c=>{const s=c.status==='AVAILABLE'&&Date.parse(c.ends_at)<=Date.now()?'EXPIRED':c.status;return <article className="coupon" key={c.user_coupon_id}><div className="coupon-value"><strong>{money(c.discount_cents)}</strong><small>满 {money(c.min_spend_cents)} 可用</small></div><div><h3>{c.name}</h3><Status value={s}/><p className="fine">{c.scope==='GLOBAL'?'全门店':`门店 #${c.store_id}`} · #{c.user_coupon_id}</p><p className="fine">{time(c.starts_at)} 至 {time(c.ends_at)}</p></div></article>;})}</div>:!error&&<div className="empty">暂无优惠券。</div>}<p className="fine">券状态和使用条件以结算时服务端校验为准。</p></section></>;
 }
 function App(){
   const [token,setToken]=useState(()=>sessionStorage.getItem(TOKEN)??''),[user,setUser]=useState<User|null>(null),[checking,setChecking]=useState(!!token),[authError,setAuthError]=useState(''),[view,setView]=useState<View>('shop'),[stores,setStores]=useState<Store[]>([]),[storeError,setStoreError]=useState(''),[detail,setDetail]=useState<Order|null>(null);
@@ -174,12 +179,11 @@ function App(){
   useEffect(()=>{if(user)void loadStores();},[user?.id]);
   if(checking)return <div className="centered"><Brand/><p>正在确认登录身份…</p></div>;
   if(!user||!token)return <Auth onLogin={login} initialError={authError}/>;
-  if(user.role==='STORE_ADMIN')return <StoreAdmin token={token} user={user} onLogout={()=>logout()}/>;
-  if(user.role==='HQ_ADMIN')return <HqAdmin token={token} user={user} onLogout={()=>logout()}/>;
+  if(user.role==='STORE_ADMIN')return <StoreAdmin token={token} user={user} onProfileSaved={setUser} onLogout={()=>logout()}/>;
+  if(user.role==='HQ_ADMIN')return <HqAdmin token={token} user={user} onProfileSaved={setUser} onLogout={()=>logout()}/>;
   const currentUser=user;
   function navigate(v:View){setDetail(null);setView(v);}
   function openOrder(o:Order){setDetail(o);setView('orders');}
-  return <div className="shell"><aside className="sidebar"><Brand/><div className="nav-caption">消费服务</div><nav>{([{id:'shop',label:'门店点单',number:'01'},{id:'orders',label:'我的订单',number:'02'},{id:'member',label:'会员中心',number:'03'}] as const).map(n=><button key={n.id} className={view===n.id?'selected':''} onClick={()=>navigate(n.id)}><span>{n.number}</span>{n.label}</button>)}</nav><div className="sidebar-footer"><small>RETAILOPS / 0.7</small><p>支付系统</p></div></aside><div className="workspace"><header className="topbar"><div className="breadcrumb">消费者端 <span>/</span> {view==='shop'?'门店点单':view==='orders'?'我的订单':'会员中心'}</div><div className="user"><span className="avatar small">
-    {roleLabels[currentUser.role].slice(0, 1)}</span><b>{roleLabels[currentUser.role]}</b><button className="link" onClick={()=>logout()}>退出</button></div></header><main>{storeError&&<div className="notice">{storeError} <button className="link" onClick={loadStores}>重新加载门店</button></div>}<div hidden={view!=='shop'}><Shop token={token} user={currentUser} stores={stores} onOrder={openOrder} activeView={view==='shop'}/></div>{view==='orders'&&(detail?<OrderDetail key={detail.id} token={token} order={detail} onChange={setDetail} close={()=>setDetail(null)} stores={stores}/>:<Orders token={token} stores={stores} onOrder={openOrder}/>)}{view==='member'&&<Member token={token} user={currentUser}/>}</main></div></div>;
+  return <div className="shell"><aside className="sidebar"><Brand/><div className="nav-caption">消费服务</div><nav>{([{id:'shop',label:'门店点单',number:'01'},{id:'orders',label:'我的订单',number:'02'},{id:'member',label:'会员中心',number:'03'}] as const).map(n=><button key={n.id} className={view===n.id?'selected':''} onClick={()=>navigate(n.id)}><span>{n.number}</span>{n.label}</button>)}</nav><div className="sidebar-footer"><small>RETAILOPS / 0.7</small><p>支付系统</p></div></aside><div className="workspace"><header className="topbar"><div className="breadcrumb">消费者端 <span>/</span> {view==='shop'?'门店点单':view==='orders'?'我的订单':'会员中心'}</div><AccountControls token={token} user={currentUser} roleLabel={roleLabels[currentUser.role]} onSaved={setUser} onLogout={()=>logout()}/></header><main>{storeError&&<div className="notice">{storeError} <button className="link" onClick={loadStores}>重新加载门店</button></div>}<div hidden={view!=='shop'}><Shop token={token} user={currentUser} stores={stores} onOrder={openOrder} activeView={view==='shop'}/></div>{view==='orders'&&(detail?<OrderDetail key={detail.id} token={token} order={detail} onChange={setDetail} close={()=>setDetail(null)} stores={stores}/>:<Orders token={token} stores={stores} onOrder={openOrder}/>)}{view==='member'&&<Member token={token} user={currentUser} onSaved={setUser}/>}</main></div></div>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);

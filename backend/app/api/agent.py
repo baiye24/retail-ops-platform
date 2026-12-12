@@ -321,7 +321,7 @@ def get_rules(request:Request,date_from:date,date_to:date,store_id:int|None=Quer
               actor:User=Depends(current_user),db:Session=Depends(get_db)):
     require_hq(actor)
     s=scope(db,date_from,date_to,store_id)
-    return response(request,tool_result(db,s,mode))
+    return response(request,tool_result(db,s,mode,include_diagnostics=True))
 
 
 def current_candidate(db,s,product_id):

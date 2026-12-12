@@ -67,6 +67,6 @@ def bundles(store_id: int, request: Request, db: Session = Depends(get_db)):
         data.append({"bundle_id": bundle.id, "name": bundle.name, "price_cents": bundle.price_cents,
                      "price_version": bundle.price_version, "available_qty": available_qty,
                      "available": available_qty > 0,
-                     "components": [{"product_id": r[1].id, "name": r[1].name,
-                                     "quantity": r[0].quantity} for r in rows]})
+                     "components": [{"product_id": r[1].id, "name": r[1].name, "sku": r[1].sku,
+                                     "quantity": r[0].quantity} for r in sorted(rows, key=lambda x: x[1].id)]})
     return {"data": data, "error": None, "request_id": request.state.request_id}

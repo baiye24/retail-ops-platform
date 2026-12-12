@@ -106,8 +106,90 @@ def metrics(db, s, product_id=None):
     return result
 
 
-def tool_result(db, s, name):
-    rows = metrics(db,s)
+def price_exclusion(r, s):
+    """解释原有涨降价联合条件；只读，不改变候选筛选或审批条件。"""
+    if r['direction']:
+        return r['reason']
+    q, prev, used, stock, days = (r['sold_qty'], r['previous_qty'], r['consumed_qty'],
+                                  r['available_qty'], s['days'])
+    minimum = RULES['minimum_sales_units']
+    growth = RULES['growth_percent']
+    tight, high = RULES['tight_cover_days'], RULES['high_cover_days']
+    up, down = [], []
+    if q < minimum:
+        up.append(f'本期单品销量 {q} < {minimum}')
+    if prev == 0:
+        up.append('上期无单品销量，无法计算增长率')
+    elif q * 100 < prev * (100 + growth):
+        up.append(f'销量增长未达 {growth}%')
+    if not used:
+        up.append('本期无库存消耗，覆盖天数不可计算')
+    elif stock * days > tight * used:
+        up.append(f'库存覆盖超过 {tight} 天')
+    if prev < minimum:
+        down.append(f'上期单品销量 {prev} < {minimum}')
+    if q * 100 > prev * (100 - growth):
+        down.append(f'销量下降未达 {growth}%')
+    if stock <= 0:
+        down.append('当前无库存')
+    if used and stock * days < high * used:
+        down.append(f'库存覆盖不足 {high} 天')
+    if up and down:
+        return '涨价未满足：' + '；'.join(up) + '。降价未满足：' + '；'.join(down) + '。'
+    if s['date_to'] != (datetime.now(CHINA_TZ).date() - timedelta(days=1)).isoformat():
+        return '调价窗口未截至昨天；仅可查看历史经营数据。'
+    # 联合经营条件已通过：说明具体价格限制，但不暴露原始成本数值。
+    old = r['price_cents']
+    step = RULES['price_step_percent'] if not up else -RULES['price_step_percent']
+    new = (old * (100 + step) + 50) // 100
+    cost = r['estimated_cost_cents']
+    blocked = []
+    if old <= 0 or new <= 0 or old == new:
+        blocked.append('价格无有效变动（按分取整）')
+    if cost is None:
+        blocked.append('缺少可靠的估算成本')
+    elif (new - cost) * 100 < new * RULES['minimum_margin_percent']:
+        blocked.append(f"建议价毛利率未达 {RULES['minimum_margin_percent']}%")
+    if abs(new-old)*100 > old*RULES['max_change_percent']:
+        blocked.append(f"单次变动超过 {RULES['max_change_percent']}%")
+    if not r['min_price_cents'] <= new <= r['max_price_cents']:
+        blocked.append('建议价超出允许价格区间')
+    if r['last_price_changed_at'] is not None:
+        changed = datetime.fromisoformat(r['last_price_changed_at'])
+        observed = datetime.fromisoformat(r['observed_at'])
+        if observed-changed < timedelta(hours=RULES['cooldown_hours']):
+            blocked.append(f"距上次调价不足 {RULES['cooldown_hours']} 小时")
+    return '经营条件满足，但：' + '；'.join(blocked) if blocked else r['reason']
+
+
+def rule_diagnostics(rows, s, name):
+    """总部确定性页面显示全部受检 SKU 的筛选依据，不增加模型上下文。"""
+    details = []
+    for r in rows:
+        target = (r['consumed_qty'] * RULES['target_cover_days'] + s['days'] - 1) // s['days']
+        if name == 'replenishment':
+            matched = r['replenish_qty'] > 0
+            if matched:
+                reason = f"目标库存 {target}，当前 {r['available_qty']}，缺口 {r['replenish_qty']} 件。"
+            elif not r['consumed_qty']:
+                reason = '本期无库存消耗，无法按历史消耗推算补货；低库存仍应结合库存预警查看。'
+            else:
+                reason = f"当前库存 {r['available_qty']} 已达到 {RULES['target_cover_days']} 天目标库存 {target}，无需按此规则补货。"
+        else:
+            matched = bool(r['direction'])
+            reason = price_exclusion(r, s)
+        keys = ('store_id','store_name','product_id','product_name','sku','sold_qty','previous_qty',
+                'consumed_qty','available_qty','cover_days')
+        details.append({**{k:r[k] for k in keys}, 'matched':matched, 'reason':reason,
+                        'target_qty':target if name == 'replenishment' else None})
+    details.sort(key=lambda r: (not r['matched'], r['store_id'], r['product_id']))
+    return {'examined':len(details),'matched':sum(r['matched'] for r in details),
+            'items':details[:100],'truncated':len(details)>100}
+
+
+def tool_result(db, s, name, include_diagnostics=False):
+    all_rows = metrics(db,s)
+    rows = all_rows
     if name == 'replenishment':
         rows = sorted((r for r in rows if r['replenish_qty']>0),key=lambda r:-r['replenish_qty'])
     elif name == 'price_candidates':
@@ -122,6 +204,9 @@ def tool_result(db, s, name):
             'gross_cents','consumed_qty','available_qty','cover_days','growth_percent']
     if name == 'replenishment': keys += ['replenish_qty']
     if name == 'price_candidates': keys += ['price_cents','price_version','suggested_price_cents','direction','reason']
-    return {'scope':s,'total':len(rows),'items':[{k:r[k] for k in keys} for r in rows[:50]],
+    result = {'scope':s,'total':len(rows),'items':[{k:r[k] for k in keys} for r in rows[:50]],
             'truncated':len(rows)>50,'rules':RULES,
             'metric_notes':'单品销量及优惠前金额不含套餐；库存消耗包含套餐组成快照；库存为当前快照；无消耗时覆盖天数不可计算；上期销量为零时增长率不可计算（null 不是零）；调价候选按相邻两期较高销量降序；不推断价格因果效应。'}
+    if include_diagnostics and name in ('replenishment', 'price_candidates'):
+        result['diagnostics'] = rule_diagnostics(all_rows, s, name)
+    return result

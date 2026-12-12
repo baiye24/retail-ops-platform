@@ -1,8 +1,8 @@
-export interface User { id: number; email: string; display_name: string; role: string }
+export interface User { id: number; email: string; display_name: string; role: string; avatar_data_url?: string | null }
 export interface Session { access_token: string; token_type: string; user: User }
 export interface Store { id: number; name: string; city: string; address: string }
 export interface Product { product_id: number; sku: string; name: string; category: string; unit: string; price_cents: number; price_version: number; available_qty: number; available: boolean }
-export interface Bundle { bundle_id: number; name: string; price_cents: number; price_version: number; available_qty: number; available: boolean; components: { product_id: number; name: string; quantity: number }[] }
+export interface Bundle { bundle_id: number; name: string; price_cents: number; price_version: number; available_qty: number; available: boolean; components: { product_id: number; name: string; quantity: number; sku?: string }[] }
 export interface Coupon { user_coupon_id: number; name: string; status: string; scope: string; store_id: number | null; min_spend_cents: number; discount_cents: number; starts_at: string; ends_at: string }
 export interface OrderSummary { id: number; store_id: number; order_source: string; status: string; payable_cents: number; created_at: string }
 export interface Order extends OrderSummary { user_id: number; employee_id: number | null; gross_cents: number; coupon_discount_cents: number; points_used: number; points_discount_cents: number; user_coupon_id: number | null; paid_at: string | null; items: { id: number; item_type: 'PRODUCT' | 'BUNDLE'; product_id: number | null; bundle_id: number | null; item_name: string; price_version_snapshot: number; quantity: number; unit_price_cents: number; line_total_cents: number; components: { product_id: number; quantity: number }[] }[] }
